@@ -1,50 +1,121 @@
-# Welcome to your Expo app 👋
+# Bug with renderRouter with expo 53
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+## The bug in expo 53
 
-## Get started
+### Context
 
-1. Install dependencies
+I ran into this bug when trying to add a renderRouter test to my app.
 
-   ```bash
-   npm install
-   ```
+I am using node 24.1.0 and how I've setup this repo is below, following the expo docs.
 
-2. Start the app
+Subsequent sections go into trying workarounds
 
-   ```bash
-   npx expo start
-   ```
+### Setup of unit testing
 
-In the output, you'll find options to open the app in a
+1. `npx create-expo-app@latest`
+2. `npx expo install jest-expo jest @types/jest --dev`
+3. Add `jest --watchAll` to package.json
+4. Add jest-expo as a preset in package.json
+5. `npx expo install @testing-library/react-native --dev`
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+Step 5. here leads to a crash on dependency resolution
 
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
-
-```bash
-npm run reset-project
+```
+npm install --save-dev @testing-library/react-native
+npm error code ERESOLVE
+npm error ERESOLVE unable to resolve dependency tree
+npm error
+npm error While resolving: my-app@1.0.0
+npm error Found: react@19.0.0
+npm error node_modules/react
+npm error   react@"19.0.0" from the root project
+npm error   peer react@">=18.2.0" from @testing-library/react-native@13.2.2
+npm error   node_modules/@testing-library/react-native
+npm error     dev @testing-library/react-native@"*" from the root project
+npm error   1 more (react-native)
+npm error
+npm error Could not resolve dependency:
+npm error peer react@"^19.1.1" from react-test-renderer@19.1.1
+npm error node_modules/react-test-renderer
+npm error   peer react-test-renderer@">=18.2.0" from @testing-library/react-native@13.2.2
+npm error   node_modules/@testing-library/react-native
+npm error     dev @testing-library/react-native@"*" from the root project
+npm error
+npm error Fix the upstream dependency conflict, or retry
+npm error this command with --force or --legacy-peer-deps
+npm error to accept an incorrect (and potentially broken) dependency resolution.
+npm error
+npm error
+npm error For a full report see:
+npm error /home/rob/.npm/_logs/2025-08-09T08_27_39_584Z-eresolve-report.txt
+npm error A complete log of this run can be found in: /home/rob/.npm/_logs/2025-08-09T08_27_39_584Z-debug-0.log
+Error: npm install --save-dev @testing-library/react-native exited with non-zero code: 1
 ```
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+To me the indication is that react should be version 19.1.1
+Doing so solves the crash and allows me to continue, so:
 
-## Learn more
+6. Replace react version 19.0.0 with 19.1.1 in package.json
+7. Copy in the example index.tsx from https://docs.expo.dev/develop/unit-testing/
+8. Create a __tests__ directory with the example HomeScreen-test.tsx
+9. Run `npm run test` to check it's working
 
-To learn more about developing your project with Expo, look at the following resources:
+Got another crash
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+```
+ Incorrect version of "react-test-renderer" detected. Expected "19.1.1", but found "19.0.0".
 
-## Join the community
+    Fix it by running:
+    npm install -D react-test-renderer@19.1.1
 
-Join our community of developers creating universal apps.
+    > 1 | import { render } from "@testing-library/react-native";
+        | ^
+      2 |
+      3 | import HomeScreen, { CustomText } from "@/app/index";
+      4 |
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+      at Object.ensurePeerDeps (node_modules/@testing-library/react-native/src/helpers/ensure-peer-deps.ts:36:3)
+      at Object.require (node_modules/@testing-library/react-native/src/index.ts:1:1)
+      at Object.require (__tests__/HomeScreen-test.tsx:1:1)
+```
+
+Running `rm -rf node_modules && rm package-lock.json && npm install` fixed this.
+
+
+### Setup of render router testing
+
+1. `npm install @testing-library/jest-native`
+2. Create an app.test.tsx using the example on https://docs.expo.dev/router/reference/testing/
+3. `import { View } from "react-native";` as this was missing from the docs
+
+After this we can see the bug, in particular that expect(screen) does not have property toHavePathname.
+
+In particular:
+   │ └╴󰅚  Property 'toHavePathname' does not exist on type 'JestMatchers<Screen>'. typescript (2339) [18, 18]
+
+
+On top of this type error, I get a runtime error when running `npm run test` as follows:
+
+```
+Cannot find module 'expect/build/matchers' from 'node_modules/expo-router/build/testing-library/expect.js'
+
+    Require stack:
+      node_modules/expo-router/build/testing-library/expect.js
+      node_modules/expo-router/build/testing-library/index.js
+      node_modules/expo-router/testing-library.js
+      __tests__/app.test.tsx
+
+    > 1 | import { renderRouter, screen } from "expo-router/testing-library";
+        | ^
+      2 | import { View } from "react-native";
+      3 |
+      4 | it("my-test", async () => {
+
+      at Resolver._throwModNotFoundError (node_modules/jest-resolve/build/resolver.js:427:11)
+      at Object.require (node_modules/expo-router/src/testing-library/expect.ts:1:1)
+      at Object.require (node_modules/expo-router/src/testing-library/index.tsx:1:1)
+      at Object.<anonymous> (node_modules/expo-router/testing-library.js:1:52)
+      at Object.require (__tests__/app.test.tsx:1:1)
+```
+
+
